@@ -16,14 +16,14 @@ if ! grep -q "^127.0.0.1[[:space:]]\+localhost" /etc/hosts; then
 fi
 
 BIO_DIR="$HOME/Bioinformatics"
-mkdir -p "$BIO_DIR/Scripts"
+mkdir -p "$BIO_DIR/Scripts_dir"
 
 sudo apt update
 sudo apt install -y unzip default-jre-headless
 
 if ! grep -q "$BIO_DIR" "$HOME/.bashrc"; then
     echo "export PATH=\$PATH:$BIO_DIR" >> "$HOME/.bashrc"
-    echo "export PATH=\$PATH:$BIO_DIR/Scripts" >> "$HOME/.bashrc"
+    echo "export PATH=\$PATH:$BIO_DIR/Scripts_dir" >> "$HOME/.bashrc"
 fi
 
 # conda is usually not on PATH in non-interactive shells, load it explicitly
@@ -57,12 +57,13 @@ unzip Contigs_dir.zip
 unzip References_dir.zip
 unzip fastq_dir.zip
 rm *.zip
-cd ../Scripts
+cd ../Scripts_dir
 wget -q "https://raw.githubusercontent.com/alfred-tay/MICR3330/refs/heads/main/23s_resistance.linux" \
      "https://raw.githubusercontent.com/alfred-tay/MICR3330/refs/heads/main/GyrA_resistance.linux" \
      "https://raw.githubusercontent.com/alfred-tay/MICR3330/refs/heads/main/Gene_extraction_part1.linux" \
      "https://raw.githubusercontent.com/alfred-tay/MICR3330/refs/heads/main/Gene_extraction_part2.linux" \
-     "https://raw.githubusercontent.com/alfred-tay/MICR3330/refs/heads/main/MLST_ref"
+     "https://raw.githubusercontent.com/alfred-tay/MICR3330/refs/heads/main/MLST_ref" \
+     "https://raw.githubusercontent.com/alfred-tay/MICR3330/refs/heads/main/CagPAI_ref"
 chmod +x *.linux
 cd ..
 
