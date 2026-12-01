@@ -16,14 +16,14 @@ if ! grep -q "^127.0.0.1[[:space:]]\+localhost" /etc/hosts; then
 fi
 
 BIO_DIR="$HOME/Bioinformatics"
-mkdir -p "$BIO_DIR/Scripts_dir"
+mkdir -p "$BIO_DIR/Scripts"
 
 sudo apt update
 sudo apt install -y unzip default-jre-headless
 
 if ! grep -q "$BIO_DIR" "$HOME/.bashrc"; then
     echo "export PATH=\$PATH:$BIO_DIR" >> "$HOME/.bashrc"
-    echo "export PATH=\$PATH:$BIO_DIR/Scripts_dir" >> "$HOME/.bashrc"
+    echo "export PATH=\$PATH:$BIO_DIR/Scripts" >> "$HOME/.bashrc"
 fi
 
 # conda is usually not on PATH in non-interactive shells, load it explicitly
@@ -48,22 +48,31 @@ conda create -y -n bioinf --override-channels -c conda-forge -c bioconda --stric
 conda activate bioinf
 abricate --setupdb --quiet
 
-# download shared folder (scripts/databases) from Google Drive
+# download the three data zips (individual files, not the folder) from Google Drive
 cd "$BIO_DIR"
-gdown --folder 13iPSVLzRlJ7e5Ag1xnP-rfEpzjXvVxFu
-
+mkdir -p MICR3330_Bioinformatics
 cd MICR3330_Bioinformatics
-unzip Contigs_dir.zip
-unzip References_dir.zip
-unzip fastq_dir.zip
+
+gdown 1i76f0F1U0OiC1xTtilE4JuGGw7t4WvYd
+gdown 1EW1-hPWm6HfIux5l34K26yU-LVA_UTqz
+
+# third file: if the primary link fails (e.g. download quota reached), use the mirror copy
+if ! gdown 1HocmbNLyHOitYpxfLv8AvBtWcagnclJi; then
+    echo "Primary link failed, trying the mirror copy..." >&2
+    gdown 10Rmp_2Tq3jzQhZ9y9iDkE1TeLVihONON
+fi
+
+for z in *.zip; do
+    unzip "$z"
+done
 rm *.zip
-cd ../Scripts_dir
+
+cd ../Scripts
 wget -q "https://raw.githubusercontent.com/alfred-tay/MICR3330/refs/heads/main/23s_resistance.linux" \
      "https://raw.githubusercontent.com/alfred-tay/MICR3330/refs/heads/main/GyrA_resistance.linux" \
      "https://raw.githubusercontent.com/alfred-tay/MICR3330/refs/heads/main/Gene_extraction_part1.linux" \
      "https://raw.githubusercontent.com/alfred-tay/MICR3330/refs/heads/main/Gene_extraction_part2.linux" \
-     "https://raw.githubusercontent.com/alfred-tay/MICR3330/refs/heads/main/MLST_ref" \
-     "https://raw.githubusercontent.com/alfred-tay/MICR3330/refs/heads/main/CagPAI_ref"
+     "https://raw.githubusercontent.com/alfred-tay/MICR3330/refs/heads/main/MLST_ref"
 chmod +x *.linux
 cd ..
 
