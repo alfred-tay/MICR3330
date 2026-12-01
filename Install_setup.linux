@@ -72,7 +72,8 @@ wget -q "https://raw.githubusercontent.com/alfred-tay/MICR3330/refs/heads/main/2
      "https://raw.githubusercontent.com/alfred-tay/MICR3330/refs/heads/main/GyrA_resistance.linux" \
      "https://raw.githubusercontent.com/alfred-tay/MICR3330/refs/heads/main/Gene_extraction_part1.linux" \
      "https://raw.githubusercontent.com/alfred-tay/MICR3330/refs/heads/main/Gene_extraction_part2.linux" \
-     "https://raw.githubusercontent.com/alfred-tay/MICR3330/refs/heads/main/MLST_ref"
+     "https://raw.githubusercontent.com/alfred-tay/MICR3330/refs/heads/main/MLST_ref" \
+     "https://raw.githubusercontent.com/alfred-tay/MICR3330/refs/heads/main/CagPAI_ref"
 chmod +x *.linux
 cd ..
 
