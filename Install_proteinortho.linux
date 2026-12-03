@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Initialize Conda for non-interactive script execution
+source ~/miniconda3/etc/profile.d/conda.sh
+
+# Install proteinortho into the bioinf Conda environment
+echo "Installing Proteinortho into bioinf environment..."
+conda install -y -n bioinf -c conda-forge -c bioconda proteinortho
+
+# Patch SQLite busy timeout in Proteinortho to prevent database lock errors on multi-CPU runs
+PROTEINORTHO_BIN=~/miniconda3/envs/bioinf/bin/proteinortho
+
+if [ -f "$PROTEINORTHO_BIN" ]; then
+    if ! grep -q "sqlite_busy_timeout" "$PROTEINORTHO_BIN"; then
+        sed -i 's/RaiseError => 1/RaiseError => 1, sqlite_busy_timeout => 60000/g' "$PROTEINORTHO_BIN"
+        echo "Successfully patched sqlite_busy_timeout in $PROTEINORTHO_BIN."
+    else
+        echo "sqlite_busy_timeout patch already present in $PROTEINORTHO_BIN."
+    fi
+else
+    echo "Error: $PROTEINORTHO_BIN not found." >&2
+    exit 1
+fi
+
+# Verify installation and patch
+conda activate bioinf
+proteinortho --version
+grep -n "sqlite_busy_timeout" "$PROTEINORTHO_BIN"
+echo "Proteinortho installation and SQLite patch complete."
