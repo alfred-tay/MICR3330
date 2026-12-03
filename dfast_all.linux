@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Navigate to dfast_dir
+cd ~/Bioinformatics/MICR3330_Bioinformatics/dfast_dir
+
+# Create working and output directories
+mkdir -p temp_dir faa_dir fna_dir
+
+# Copy reference and patient contig FASTA files into temp_dir
+cp ../References_dir/*.fasta ./temp_dir/
+cp ../Contigs_dir/*.fasta ./temp_dir/
+
+# Run DFAST on every FASTA file in temp_dir and collect renamed outputs
+for genome in ./temp_dir/*.fasta; do
+    strain=$(basename "$genome" .fasta)
+    outdir="${strain}_annotation"
+
+    echo "Annotating $strain..."
+    dfast --genome "$genome" \
+          --organism "Helicobacter pylori" \
+          --minimum_length 500 \
+          --use_prodigal \
+          --force \
+          --out "$outdir"
+
+    mv "${outdir}/protein.faa" "faa_dir/${strain}.faa"
+    mv "${outdir}/cds.fna" "fna_dir/${strain}.fna"
+done
+
+echo "Done! All .faa files are in faa_dir/ and .fna files are in fna_dir/."
