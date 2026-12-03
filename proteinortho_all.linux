@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Navigate to the main bioinformatics practical directory
+cd ~/Bioinformatics/MICR3330_Bioinformatics
+
+# Create proteinortho_dir and move into it
+mkdir -p proteinortho_dir
+cd proteinortho_dir
+
+# Copy faa_dir from dfast_dir into proteinortho_dir
+cp -r ../dfast_dir/faa_dir ./
+
+# Run Proteinortho across all .faa files in ./faa_dir
+proteinortho -project=hp_core -cpus=4 -temp=/tmp ./faa_dir/*.faa
+
+echo "Done! Proteinortho output files (hp_core.proteinortho.tsv) are ready in proteinortho_dir/."
