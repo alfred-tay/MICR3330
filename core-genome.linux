@@ -7,54 +7,85 @@ set -euo pipefail
 # Builds a core genome alignment from proteinortho output.
 #
 # Input:  1. proteinortho TSV file (default: hp_core.proteinortho.tsv)
-#         2. folder with protein FASTA files, one per strain (default: faa_dir)
+#         2. folder with FASTA files, one per strain (default: faa_dir)
+#            Accepts .faa (protein) or .ffn/.fna/.fa/.fasta (nucleotide);
+#            detected automatically from the folder contents.
 #         3. number of parallel alignment jobs (default: 4)
+#
+# Output folder: core_genome_faa for protein input, core_genome_fna for
+#                nucleotide input (created automatically).
 #
 # What it does:
 #   Step 1  Extracts single-copy core genes (present exactly once in every
 #           strain) and writes one FASTA per gene. Also writes
 #           core_gene_list.tsv (core gene ID, reference gene ID, description
 #           taken from the first strain in the TSV).
-#   Step 2  Aligns each core gene with clustalo (protein level).
+#   Step 2  Aligns each core gene with clustalo.
 #   Step 3  Concatenates all gene alignments per strain into core-genome.aln,
 #           plus a partition file with gene boundaries.
 #   Step 4  Runs snp-sites on the concatenated alignment to extract variable
 #           sites (FASTA and VCF).
 #
-# Usage:  bash core_genome.linux [proteinortho.tsv] [faa_dir] [threads]
+# Usage:  bash core_genome.linux [proteinortho.tsv] [fasta_dir] [threads]
 #
-# Requires: python3, clustalo, snp-sites (conda install -c bioconda clustalo
-#           snp-sites)
+# Requires: python3, clustalo, snp-sites
+#           (conda install -c bioconda clustalo snp-sites)
 #
-# Note:   input sequences are proteins, so variable sites are amino acid
-#         changes. For nucleotide SNPs, rerun proteinortho on the matching
-#         nucleotide (.ffn) files and point this script at those.
+# Note:   proteinortho itself always runs on PROTEIN files. With nucleotide
+#         input this script reuses the existing proteinortho TSV, so the gene
+#         IDs and strain filenames must match the protein files exactly.
 ################################################################################
 
-
-
-# Usage: core_genome.linux [proteinortho.tsv] [faa_dir] [threads]
 TSV=${1:-hp_core.proteinortho.tsv}
 FAA_DIR=${2:-faa_dir}
 THREADS=${3:-4}
-OUTDIR=core_genome
 
-mkdir -p "$OUTDIR/genes_faa" "$OUTDIR/genes_aln"
+# Detect dominant sequence type and choose the output folder accordingly
+N_FAA=$(find "$FAA_DIR" -maxdepth 1 -name '*.faa' | wc -l)
+N_FNA=$(find "$FAA_DIR" -maxdepth 1 \( -name '*.ffn' -o -name '*.fna' -o -name '*.fa' -o -name '*.fasta' -o -name '*.fas' \) | wc -l)
+if [ "$N_FAA" -eq 0 ] && [ "$N_FNA" -eq 0 ]; then
+    echo "Error: no FASTA files (.faa/.ffn/.fna/.fa/.fasta) found in $FAA_DIR" >&2
+    exit 1
+elif [ "$N_FAA" -gt "$N_FNA" ]; then
+    OUTDIR=core_genome_faa
+else
+    OUTDIR=core_genome_fna
+fi
+echo "Input: $FAA_DIR ($N_FAA protein, $N_FNA nucleotide files) -> output folder: $OUTDIR"
+
+mkdir -p "$OUTDIR/genes_fasta" "$OUTDIR/genes_aln"
 
 echo "Step 1: extracting single-copy core genes present in ALL strains..."
 python3 - "$TSV" "$FAA_DIR" "$OUTDIR" <<'EOF'
 import sys, os
+from collections import Counter
 
-tsv, faa_dir, outdir = sys.argv[1], sys.argv[2], sys.argv[3]
+tsv, fasta_dir, outdir = sys.argv[1], sys.argv[2], sys.argv[3]
 
-# load all protein sequences and header descriptions: (species, gene_id) -> seq / description
+# detect sequence file type: most common fasta extension wins
+KNOWN_EXT = {".faa": "protein", ".ffn": "nucleotide", ".fna": "nucleotide",
+             ".fa": "unknown", ".fasta": "unknown", ".fas": "unknown"}
+exts = Counter(os.path.splitext(fn)[1].lower()
+               for fn in os.listdir(fasta_dir)
+               if os.path.splitext(fn)[1].lower() in KNOWN_EXT)
+if not exts:
+    sys.exit(f"Error: no FASTA files (.faa/.ffn/.fna/.fa/.fasta) found in {fasta_dir}")
+ext = exts.most_common(1)[0][0]
+seqtype = KNOWN_EXT[ext]
+print(f"  detected '{ext}' files -> {seqtype} mode")
+
+def strip_ext(name):
+    root, e = os.path.splitext(name)
+    return root if e.lower() in KNOWN_EXT else name
+
+# load all sequences and header descriptions: (species, gene_id) -> seq / description
 seqs, descs = {}, {}
-for fn in sorted(os.listdir(faa_dir)):
-    if not fn.endswith(".faa"):
+for fn in sorted(os.listdir(fasta_dir)):
+    if not fn.lower().endswith(ext):
         continue
-    sp = fn[:-4]
+    sp = strip_ext(fn)
     name = None
-    with open(os.path.join(faa_dir, fn)) as fh:
+    with open(os.path.join(fasta_dir, fn)) as fh:
         for line in fh:
             line = line.strip()
             if line.startswith(">"):
@@ -67,13 +98,17 @@ for fn in sorted(os.listdir(faa_dir)):
 
 with open(tsv) as fh:
     header = fh.readline().rstrip("\n").split("\t")
-    species_cols = [c.strip().lstrip("#").strip().removesuffix(".faa") for c in header[3:]]
+    species_cols = [strip_ext(c.strip().lstrip("#").strip()) for c in header[3:]]
     n = len(species_cols)
     ref = species_cols[0]        # reference strain for gene descriptions
 
+    missing = [sp for sp in species_cols if not any(k[0] == sp for k in seqs)]
+    if missing:
+        sys.exit(f"Error: strains in TSV have no matching FASTA file: {missing}")
+
     core, skipped = 0, 0
     with open(os.path.join(outdir, "core_gene_list.tsv"), "w") as lst:
-        lst.write("Core_gene\tDescription\n")
+        lst.write("Core_gene\tRef_gene_ID\tDescription\n")
         for line in fh:
             if not line.strip():
                 continue
@@ -84,7 +119,7 @@ with open(tsv) as fh:
             if n_species == n and n_genes == n and all(c != "*" and "," not in c for c in cells):
                 core += 1
                 gene = f"core_{core:04d}"
-                with open(os.path.join(outdir, "genes_faa", gene + ".faa"), "w") as out:
+                with open(os.path.join(outdir, "genes_fasta", gene + ext), "w") as out:
                     for sp, gid in zip(species_cols, cells):
                         out.write(f">{sp}\n{seqs[(sp, gid)]}\n")
                 ref_gid = cells[0]
@@ -92,13 +127,15 @@ with open(tsv) as fh:
             else:
                 skipped += 1
 
-print(f"  {core} single-copy core genes -> {outdir}/genes_faa/  ({skipped} orthogroups skipped)")
+print(f"  {core} single-copy core genes -> {outdir}/genes_fasta/  ({skipped} orthogroups skipped)")
 print(f"  gene list with descriptions from reference strain '{ref}' -> {outdir}/core_gene_list.tsv")
+if seqtype == "nucleotide":
+    print("  note: nucleotide mode, clustalo aligns DNA directly (not codon-aware)")
 EOF
 
 echo "Step 2: aligning each core gene with clustalo..."
-ls "$OUTDIR/genes_faa"/*.faa | xargs -r -P "$THREADS" -I{} bash -c '
-    g=$(basename "{}" .faa)
+ls "$OUTDIR/genes_fasta"/*.* | xargs -r -P "$THREADS" -I{} bash -c '
+    g=$(basename "{}"); g="${g%.*}"
     clustalo -i "{}" -o "'"$OUTDIR"'/genes_aln/${g}.aln" --threads=1 --force
 '
 
