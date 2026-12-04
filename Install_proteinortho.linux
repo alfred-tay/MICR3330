@@ -8,15 +8,24 @@ source ~/miniconda3/etc/profile.d/conda.sh
 echo "Installing Proteinortho into bioinf environment..."
 conda install -y -n bioinf -c conda-forge -c bioconda proteinortho
 
-# Patch SQLite busy timeout in Proteinortho to prevent database lock errors on multi-CPU runs
+# Patch Proteinortho to always use the file-based *.vs.* blast cache.
+# Reason: in proteinortho 6.3.x the SQLite cache (used when >= 10 input files)
+# crashes deterministically with "database t is locked" at the merge step,
+# because merge_thread_databases() calls DETACH inside an open transaction.
+# Raising sql_min_files above any realistic input count forces the old,
+# stable file-based code path.
 PROTEINORTHO_BIN=~/miniconda3/envs/bioinf/bin/proteinortho
 
 if [ -f "$PROTEINORTHO_BIN" ]; then
-    if ! grep -q "sqlite_busy_timeout" "$PROTEINORTHO_BIN"; then
-        sed -i 's/RaiseError => 1/RaiseError => 1, sqlite_busy_timeout => 60000/g' "$PROTEINORTHO_BIN"
-        echo "Successfully patched sqlite_busy_timeout in $PROTEINORTHO_BIN."
+    if grep -q 'our \$sql_min_files = 10;' "$PROTEINORTHO_BIN"; then
+        sed -i 's/our \$sql_min_files = 10;/our \$sql_min_files = 1000000;/' "$PROTEINORTHO_BIN"
+        echo "Successfully patched sql_min_files in $PROTEINORTHO_BIN."
+    elif grep -q 'our \$sql_min_files = 1000000;' "$PROTEINORTHO_BIN"; then
+        echo "sql_min_files patch already present in $PROTEINORTHO_BIN."
     else
-        echo "sqlite_busy_timeout patch already present in $PROTEINORTHO_BIN."
+        echo "Warning: could not find the expected sql_min_files line in $PROTEINORTHO_BIN." >&2
+        echo "The proteinortho version may have changed; check manually." >&2
+        exit 1
     fi
 else
     echo "Error: $PROTEINORTHO_BIN not found." >&2
@@ -26,5 +35,5 @@ fi
 # Verify installation and patch
 conda activate bioinf
 proteinortho --version
-grep -n "sqlite_busy_timeout" "$PROTEINORTHO_BIN"
-echo "Proteinortho installation and SQLite patch complete."
+grep -n 'sql_min_files =' "$PROTEINORTHO_BIN"
+echo "Proteinortho installation and cache patch complete."
