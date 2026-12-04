@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+################################################################################
+# core_genome.linux
+#
+# Builds a core genome alignment from proteinortho output.
+#
+# Input:  1. proteinortho TSV file (default: hp_core.proteinortho.tsv)
+#         2. folder with protein FASTA files, one per strain (default: faa_dir)
+#         3. number of parallel alignment jobs (default: 4)
+#
+# What it does:
+#   Step 1  Extracts single-copy core genes (present exactly once in every
+#           strain) and writes one FASTA per gene. Also writes
+#           core_gene_list.tsv (core gene ID, reference gene ID, description
+#           taken from the first strain in the TSV).
+#   Step 2  Aligns each core gene with clustalo (protein level).
+#   Step 3  Concatenates all gene alignments per strain into core-genome.aln,
+#           plus a partition file with gene boundaries.
+#   Step 4  Runs snp-sites on the concatenated alignment to extract variable
+#           sites (FASTA and VCF).
+#
+# Usage:  bash core_genome.linux [proteinortho.tsv] [faa_dir] [threads]
+#
+# Requires: python3, clustalo, snp-sites (conda install -c bioconda clustalo
+#           snp-sites)
+#
+# Note:   input sequences are proteins, so variable sites are amino acid
+#         changes. For nucleotide SNPs, rerun proteinortho on the matching
+#         nucleotide (.ffn) files and point this script at those.
+################################################################################
+
+
+
+# Usage: core_genome.linux [proteinortho.tsv] [faa_dir] [threads]
+TSV=${1:-hp_core.proteinortho.tsv}
+FAA_DIR=${2:-faa_dir}
+THREADS=${3:-4}
+OUTDIR=core_genome
+
+mkdir -p "$OUTDIR/genes_faa" "$OUTDIR/genes_aln"
+
+echo "Step 1: extracting single-copy core genes present in ALL strains..."
+python3 - "$TSV" "$FAA_DIR" "$OUTDIR" <<'EOF'
+import sys, os
+
+tsv, faa_dir, outdir = sys.argv[1], sys.argv[2], sys.argv[3]
+
+# load all protein sequences and header descriptions: (species, gene_id) -> seq / description
+seqs, descs = {}, {}
+for fn in sorted(os.listdir(faa_dir)):
+    if not fn.endswith(".faa"):
+        continue
+    sp = fn[:-4]
+    name = None
+    with open(os.path.join(faa_dir, fn)) as fh:
+        for line in fh:
+            line = line.strip()
+            if line.startswith(">"):
+                header = line[1:]
+                parts = header.split(None, 1)          # split ID from description
+                name = parts[0]
+                descs[(sp, name)] = parts[1] if len(parts) > 1 else "NA"
+            elif name:
+                seqs[(sp, name)] = seqs.get((sp, name), "") + line
+
+with open(tsv) as fh:
+    header = fh.readline().rstrip("\n").split("\t")
+    species_cols = [c.strip().lstrip("#").strip().removesuffix(".faa") for c in header[3:]]
+    n = len(species_cols)
+    ref = species_cols[0]        # reference strain for gene descriptions
+
+    core, skipped = 0, 0
+    with open(os.path.join(outdir, "core_gene_list.tsv"), "w") as lst:
+        lst.write("Core_gene\tDescription\n")
+        for line in fh:
+            if not line.strip():
+                continue
+            f = line.rstrip("\n").split("\t")
+            n_species, n_genes = int(f[0]), int(f[1])
+            cells = [c.strip() for c in f[3:3 + n]]
+            # single-copy core: one gene in every species, no absent (*) or paralogs (a, b)
+            if n_species == n and n_genes == n and all(c != "*" and "," not in c for c in cells):
+                core += 1
+                gene = f"core_{core:04d}"
+                with open(os.path.join(outdir, "genes_faa", gene + ".faa"), "w") as out:
+                    for sp, gid in zip(species_cols, cells):
+                        out.write(f">{sp}\n{seqs[(sp, gid)]}\n")
+                ref_gid = cells[0]
+                lst.write(f"{gene}\t{ref_gid}\t{descs.get((ref, ref_gid), 'NA')}\n")
+            else:
+                skipped += 1
+
+print(f"  {core} single-copy core genes -> {outdir}/genes_faa/  ({skipped} orthogroups skipped)")
+print(f"  gene list with descriptions from reference strain '{ref}' -> {outdir}/core_gene_list.tsv")
+EOF
+
+echo "Step 2: aligning each core gene with clustalo..."
+ls "$OUTDIR/genes_faa"/*.faa | xargs -r -P "$THREADS" -I{} bash -c '
+    g=$(basename "{}" .faa)
+    clustalo -i "{}" -o "'"$OUTDIR"'/genes_aln/${g}.aln" --threads=1 --force
+'
+
+echo "Step 3: concatenating alignments -> $OUTDIR/core-genome.aln..."
+python3 - "$OUTDIR" <<'EOF'
+import sys, os, glob
+
+outdir = sys.argv[1]
+alns = sorted(glob.glob(os.path.join(outdir, "genes_aln", "*.aln")))
+assert alns, "no alignments found, check step 2"
+
+strains, gene_lens = {}, {}
+for a in alns:
+    gene = os.path.basename(a)[:-4]
+    name = None
+    recs = {}
+    for line in open(a):
+        line = line.strip()
+        if line.startswith(">"):
+            name = line[1:].split()[0]
+            recs[name] = ""
+        elif name:
+            recs[name] += line
+    gene_lens[gene] = len(next(iter(recs.values())))
+    for sp, s in recs.items():
+        strains.setdefault(sp, []).append((gene, s))
+
+genes = [os.path.basename(a)[:-4] for a in alns]
+with open(os.path.join(outdir, "core-genome.aln"), "w") as out:
+    for sp in sorted(strains):
+        blocks = dict(strains[sp])
+        assert len(blocks) == len(genes), f"{sp} missing genes"
+        out.write(f">{sp}\n{''.join(blocks[g] for g in genes)}\n")
+
+# partition file (gene boundaries), useful for IQ-TREE/RAxML later
+with open(os.path.join(outdir, "core-genome.partitions.txt"), "w") as part:
+    pos = 1
+    for g in genes:
+        part.write(f"{g} = {pos}-{pos + gene_lens[g] - 1}\n")
+        pos += gene_lens[g]
+
+print(f"  {len(strains)} strains x {len(genes)} genes, {pos - 1} columns total")
+EOF
+
+echo "Step 4: extracting variable sites with snp-sites..."
+snp-sites -o "$OUTDIR/core-genome.snpsites.aln" "$OUTDIR/core-genome.aln"
+snp-sites -v -o "$OUTDIR/core-genome.snpsites.vcf" "$OUTDIR/core-genome.aln"
+
+echo "Done. Outputs in $OUTDIR/:"
+echo "  core_gene_list.tsv          core gene ID, reference gene ID, description"
+echo "  core-genome.aln             concatenated core alignment (all sites)"
+echo "  core-genome.snpsites.aln    variable sites only (for tree building)"
+echo "  core-genome.snpsites.vcf    variable sites as VCF"
+echo "  core-genome.partitions.txt  gene boundaries in the concatenated alignment"
