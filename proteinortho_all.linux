@@ -10,6 +10,7 @@ cd proteinortho_dir
 
 # Copy faa_dir from dfast_dir into proteinortho_dir
 cp -r ../dfast_dir/faa_dir ./
+cp -r ../dfast_dir/fna_dir ./
 
 # Run Proteinortho across all .faa files in ./faa_dir
 proteinortho -project=hp_core -cpus=4 -temp=/tmp ./faa_dir/*.faa
