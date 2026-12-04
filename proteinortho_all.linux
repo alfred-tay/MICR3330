@@ -13,6 +13,6 @@ cp -r ../dfast_dir/faa_dir ./
 cp -r ../dfast_dir/fna_dir ./
 
 # Run Proteinortho across all .faa files in ./faa_dir
-proteinortho -project=hp_core -cpus=4 -temp=/tmp ./faa_dir/*.faa
+proteinortho -project=hp_core -cpus=4 ./faa_dir/*.faa
 
 echo "Done! Proteinortho output files (hp_core.proteinortho.tsv) are ready in proteinortho_dir/."
